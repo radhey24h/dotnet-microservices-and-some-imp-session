@@ -1,0 +1,13 @@
+{
+    "$schema":  "https://json.schemastore.org/launchsettings.json",
+    "profiles":  {
+                     "Discount.Grpc":  {
+                                           "commandName":  "Project",
+                                           "dotnetRunMessages":  true,
+                                           "environmentVariables":  {
+                                                                        "ASPNETCORE_ENVIRONMENT":  "Development"
+                                                                    },
+                                           "launchBrowser":  false
+                                       }
+                 }
+}

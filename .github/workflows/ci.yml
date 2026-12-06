@@ -1,0 +1,123 @@
+name: ci
+
+# Build, test and validate everything on every pull request and on pushes to main.
+# Nothing is published here - see cd.yml.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    name: .NET build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj', 'src/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore src/dotnetcore-microservices.sln
+
+      - name: Build (warnings are errors for vulnerable packages: NuGetAudit)
+        run: dotnet build src/dotnetcore-microservices.sln --no-restore -c Release
+
+      - name: Test
+        run: dotnet test src/dotnetcore-microservices.sln --no-build -c Release --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/*.trx
+
+  ui:
+    name: UI lint & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/shopping-ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/shopping-ui/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  terraform:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+
+      - name: fmt
+        run: terraform fmt -check -recursive -diff
+        working-directory: infra/terraform
+
+      - name: validate every stack
+        working-directory: infra/terraform
+        run: |
+          set -euo pipefail
+          for dir in bootstrap eks workloads; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+
+  docker:
+    name: Docker build (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    needs: [dotnet, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: shopping-catalog-api, context: src, file: src/Services/Catalog/Catalog.API/Dockerfile }
+          - { image: shopping-basket-api, context: src, file: src/Services/Basket/Basket.API/Dockerfile }
+          - { image: shopping-discount-api, context: src, file: src/Services/Discount/Discount.API/Dockerfile }
+          - { image: shopping-discount-grpc, context: src, file: src/Services/Discount/Discount.Grpc/Dockerfile }
+          - { image: shopping-ordering-api, context: src, file: src/Services/Ordering/Ordering.API/Dockerfile }
+          - { image: shopping-aggregator, context: src, file: src/ApiGateways/Shopping.Aggregator/Dockerfile }
+          - { image: shopping-gateway, context: src, file: src/ApiGateways/OcelotApiGw/Dockerfile }
+          - { image: shopping-web-ui, context: web/shopping-ui, file: web/shopping-ui/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

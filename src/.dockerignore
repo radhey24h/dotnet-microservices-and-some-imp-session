@@ -1,0 +1,13 @@
+**/.git
+**/.gitignore
+**/.vs
+**/.vscode
+**/*.*proj.user
+**/bin
+**/obj
+**/Dockerfile*
+**/.dockerignore
+**/docker-compose*
+**/node_modules
+**/*.md
+Tests

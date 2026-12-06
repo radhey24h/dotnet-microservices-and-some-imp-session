@@ -1,0 +1,43 @@
+@host = http://localhost:5307
+
+### Start clean
+POST {{host}}/debug/reset
+
+### 1. NAIVE - run this twice, then look at GET /payments: the customer is charged twice
+POST {{host}}/payments/naive
+Content-Type: application/json
+
+{ "orderId": "ORD-1", "amount": 50.00 }
+
+### 2. SAFE - run this twice (the 2nd answers instantly with header Idempotent-Replayed: true; only ONE charge)
+POST {{host}}/payments
+Content-Type: application/json
+Idempotency-Key: 6f1c3a8e-aaaa-4d4b-9e1f-000000000001
+
+{ "orderId": "ORD-2", "amount": 75.00 }
+
+### 3. SAFE - missing header -> 400
+POST {{host}}/payments
+Content-Type: application/json
+
+{ "orderId": "ORD-3", "amount": 10.00 }
+
+### 4. SAFE - same key, DIFFERENT body -> 422 (run request 2 first)
+POST {{host}}/payments
+Content-Type: application/json
+Idempotency-Key: 6f1c3a8e-aaaa-4d4b-9e1f-000000000001
+
+{ "orderId": "ORD-2", "amount": 9999.00 }
+
+### 5. SAFE - concurrent duplicates: send this, and within 1.5 seconds send it again -> second gets 409
+POST {{host}}/payments
+Content-Type: application/json
+Idempotency-Key: 6f1c3a8e-aaaa-4d4b-9e1f-000000000002
+
+{ "orderId": "ORD-5", "amount": 20.00 }
+
+### 6. NATURALLY IDEMPOTENT - PUT twice, same result, one charge
+PUT {{host}}/orders/ORD-6/payment?amount=30
+
+### What really happened?
+GET {{host}}/payments

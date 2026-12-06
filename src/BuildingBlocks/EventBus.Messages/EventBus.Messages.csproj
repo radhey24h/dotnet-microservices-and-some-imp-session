@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Integration events shared between publishers and consumers.</Description>
+  </PropertyGroup>
+
+</Project>

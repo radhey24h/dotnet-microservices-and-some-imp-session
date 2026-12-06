@@ -1,0 +1,40 @@
+@host = http://localhost:5301
+
+### 1. COMMAND - place an order (answers 202 + id; remember the id!)
+POST {{host}}/orders
+Content-Type: application/json
+
+{
+  "customer": "Asha",
+  "lines": [
+    { "sku": "KEYBOARD", "quantity": 1, "unitPrice": 79.90 },
+    { "sku": "MOUSE", "quantity": 2, "unitPrice": 25.00 }
+  ]
+}
+
+### 2. QUERY immediately - 404 / not there yet (eventual consistency). Replace the id.
+GET {{host}}/orders/00000000-0000-0000-0000-000000000000
+
+### 3. The WRITE side already knows the order
+GET {{host}}/debug/write-side/00000000-0000-0000-0000-000000000000
+
+### 4. How far behind is the read model?
+GET {{host}}/debug/projection
+
+### 5. QUERY again after ~1.5 s - the projection has caught up
+GET {{host}}/orders?customer=asha
+
+### 6. COMMAND - cancel (a business rule: a second cancel is rejected with 400)
+POST {{host}}/orders/00000000-0000-0000-0000-000000000000/cancel
+Content-Type: application/json
+
+{ "reason": "changed my mind" }
+
+### 7. COMMAND that breaks an invariant -> 400 ProblemDetails
+POST {{host}}/orders
+Content-Type: application/json
+
+{ "customer": "", "lines": [] }
+
+### 8. QUERY with a filter
+GET {{host}}/orders?status=Cancelled

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Console helpers + an in-memory message broker shared by the demos. No third-party packages. -->
+
+</Project>

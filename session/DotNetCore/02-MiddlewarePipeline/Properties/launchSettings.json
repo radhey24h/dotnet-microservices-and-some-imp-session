@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Session.MiddlewarePipeline": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5402",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

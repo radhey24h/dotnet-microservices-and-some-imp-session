@@ -1,0 +1,268 @@
+# Local development stack: docker compose up -d --build
+#   UI            http://localhost:3000
+#   API gateway   http://localhost:5010   (Ocelot)
+#   Kibana        http://localhost:5601   (data view "applogs-*", search by CorrelationId)
+#   RabbitMQ      http://localhost:15672
+# Credentials / ports can be overridden through a .env file (see .env.example).
+
+name: shopping
+
+x-dotnet-service: &dotnet-service
+  restart: unless-stopped
+  environment: &dotnet-env
+    ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+    ASPNETCORE_HTTP_PORTS: "8080"
+    ElasticConfiguration__Uri: http://elasticsearch:9200
+
+services:
+  # ---------------------------------------------------------------- data stores
+  catalogdb:
+    image: mongo:8
+    restart: unless-stopped
+    ports: ["27018:27017"]
+    volumes: [mongo_data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  basketdb:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  discountdb:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin1234}
+      POSTGRES_DB: ${POSTGRES_DB:-DiscountDb}
+    ports: ["5432:5432"]
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  orderdb:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-SwN12345678}
+      ACCEPT_EULA: "Y"
+    ports: ["1433:1433"]
+    volumes: [mssql_data:/var/opt/mssql]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # ---------------------------------------------------------------- logging stack
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports: ["9200:9200"]
+    volumes: [elasticsearch_data:/usr/share/elasticsearch/data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  # One-shot job: index template for the application logs (1 shard / 0 replicas, ids as keyword so exact filters
+  # and aggregations on CorrelationId work). Services wait for it so the first index already uses the template.
+  elasticsearch-init:
+    image: curlimages/curl:8.11.1
+    restart: "no"
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        curl -sf -X PUT http://elasticsearch:9200/_index_template/applogs
+        -H 'Content-Type: application/json'
+        -d '{"index_patterns":["applogs-*"],"priority":200,"template":{"settings":{"number_of_shards":1,"number_of_replicas":0},"mappings":{"properties":{"CorrelationId":{"type":"keyword"},"Application":{"type":"keyword"},"Environment":{"type":"keyword"},"level":{"type":"keyword"},"SourceContext":{"type":"keyword"},"RequestPath":{"type":"keyword"}}}}}'
+        && echo ' <- Elasticsearch index template ready'
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+    ports: ["5601:5601"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # One-shot job: creates the "applogs-*" data view so Kibana Discover works out of the box.
+  kibana-setup:
+    image: curlimages/curl:8.11.1
+    restart: "no"
+    depends_on:
+      kibana: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        curl -s -X POST http://kibana:5601/api/data_views/data_view
+        -H 'kbn-xsrf: true' -H 'Content-Type: application/json'
+        -d '{"override":true,"data_view":{"id":"applogs","title":"applogs-*","name":"Application logs","timeFieldName":"@timestamp"}}'
+        && echo ' <- Kibana data view ready'
+
+  # ---------------------------------------------------------------- microservices
+  catalog-api:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-catalog-api:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: Services/Catalog/Catalog.API/Dockerfile }
+    environment:
+      <<: *dotnet-env
+      DatabaseSettings__ConnectionString: mongodb://catalogdb:27017
+    depends_on:
+      catalogdb: { condition: service_healthy }
+      elasticsearch-init: { condition: service_completed_successfully }
+    ports: ["8000:8080"]
+
+  discount-api:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-discount-api:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: Services/Discount/Discount.API/Dockerfile }
+    environment:
+      <<: *dotnet-env
+      DatabaseSettings__ConnectionString: Server=discountdb;Port=5432;Database=${POSTGRES_DB:-DiscountDb};User Id=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin1234};
+    depends_on:
+      discountdb: { condition: service_healthy }
+      elasticsearch-init: { condition: service_completed_successfully }
+    ports: ["8002:8080"]
+
+  discount-grpc:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-discount-grpc:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: Services/Discount/Discount.Grpc/Dockerfile }
+    environment:
+      <<: *dotnet-env
+      DatabaseSettings__ConnectionString: Server=discountdb;Port=5432;Database=${POSTGRES_DB:-DiscountDb};User Id=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin1234};
+      # 8080 = gRPC (HTTP/2 only), 8081 = health probes (HTTP/1.1)
+      Kestrel__Endpoints__Grpc__Url: http://*:8080
+      Kestrel__Endpoints__Health__Url: http://*:8081
+    depends_on:
+      discountdb: { condition: service_healthy }
+      elasticsearch-init: { condition: service_completed_successfully }
+    ports: ["8003:8080", "8013:8081"]
+
+  basket-api:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-basket-api:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: Services/Basket/Basket.API/Dockerfile }
+    environment:
+      <<: *dotnet-env
+      CacheSettings__ConnectionString: basketdb:6379
+      GrpcSettings__DiscountUrl: http://discount-grpc:8080
+      EventBusSettings__HostAddress: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672
+    depends_on:
+      basketdb: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      discount-grpc: { condition: service_started }
+      elasticsearch-init: { condition: service_completed_successfully }
+    ports: ["8001:8080"]
+
+  ordering-api:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-ordering-api:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: Services/Ordering/Ordering.API/Dockerfile }
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__OrderingConnectionString: Server=orderdb;Database=OrderDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-SwN12345678};TrustServerCertificate=True
+      EventBusSettings__HostAddress: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672
+      EmailSettings__ApiKey: ${SENDGRID_API_KEY:-}
+    depends_on:
+      orderdb: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      elasticsearch-init: { condition: service_completed_successfully }
+    ports: ["8004:8080"]
+
+  # ---------------------------------------------------------------- gateways
+  shopping-aggregator:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-aggregator:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: ApiGateways/Shopping.Aggregator/Dockerfile }
+    environment:
+      <<: *dotnet-env
+      ApiSettings__CatalogUrl: http://catalog-api:8080
+      ApiSettings__BasketUrl: http://basket-api:8080
+      ApiSettings__OrderingUrl: http://ordering-api:8080
+      ApiSettings__DiscountUrl: http://discount-api:8080
+      ApiSettings__DiscountGrpcHealthUrl: http://discount-grpc:8081
+    depends_on:
+      - catalog-api
+      - basket-api
+      - ordering-api
+    ports: ["8005:8080"]
+
+  ocelot-gateway:
+    <<: *dotnet-service
+    image: ${DOCKER_REGISTRY:-}shopping-gateway:${IMAGE_TAG:-latest}
+    build: { context: ./src, dockerfile: ApiGateways/OcelotApiGw/Dockerfile }
+    depends_on:
+      - catalog-api
+      - basket-api
+      - discount-api
+      - ordering-api
+      - shopping-aggregator
+    ports: ["5010:8080"]
+
+  # ---------------------------------------------------------------- UI
+  web-ui:
+    image: ${DOCKER_REGISTRY:-}shopping-web-ui:${IMAGE_TAG:-latest}
+    build: { context: ./web/shopping-ui }
+    restart: unless-stopped
+    environment:
+      GATEWAY_URL: http://ocelot-gateway:8080
+      KIBANA_PUBLIC_URL: http://localhost:5601
+    depends_on:
+      - ocelot-gateway
+    ports: ["3000:3000"]
+
+  # ---------------------------------------------------------------- optional tooling (docker compose --profile tools up -d)
+  pgadmin:
+    image: dpage/pgadmin4
+    profiles: [tools]
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin1234}
+    ports: ["5050:80"]
+    volumes: [pgadmin_data:/var/lib/pgadmin]
+
+volumes:
+  mongo_data:
+  postgres_data:
+  mssql_data:
+  pgadmin_data:
+  elasticsearch_data:

@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- Applies to every project below the Session folder only. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>true</NuGetAudit>
+    <!-- Keeps breakpoints precise: no inlining / optimisation surprises while you step through the demos. -->
+    <Optimize Condition="'$(Configuration)' == 'Debug'">false</Optimize>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CS8618;CS1591</NoWarn>
+  </PropertyGroup>
+
+</Project>

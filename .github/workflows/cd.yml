@@ -1,0 +1,96 @@
+name: cd
+
+# main  -> build every image, push it to Docker Hub (sha-<commit> + latest) and roll it out to EKS.
+# v*    -> same, additionally tagged with the version (v1.2.3 -> 1.2.3) and deployed with that tag.
+#
+# Prerequisites (created by infra/terraform/bootstrap): the GitHub variables/secrets and the "production" environment.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Roll out to EKS after pushing the images
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Compute image tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+  push:
+    name: Push ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    needs: tag
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { image: shopping-catalog-api, context: src, file: src/Services/Catalog/Catalog.API/Dockerfile }
+          - { image: shopping-basket-api, context: src, file: src/Services/Basket/Basket.API/Dockerfile }
+          - { image: shopping-discount-api, context: src, file: src/Services/Discount/Discount.API/Dockerfile }
+          - { image: shopping-discount-grpc, context: src, file: src/Services/Discount/Discount.Grpc/Dockerfile }
+          - { image: shopping-ordering-api, context: src, file: src/Services/Ordering/Ordering.API/Dockerfile }
+          - { image: shopping-aggregator, context: src, file: src/ApiGateways/Shopping.Aggregator/Dockerfile }
+          - { image: shopping-gateway, context: src, file: src/ApiGateways/OcelotApiGw/Dockerfile }
+          - { image: shopping-web-ui, context: web/shopping-ui, file: web/shopping-ui/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ vars.DOCKERHUB_NAMESPACE }}/${{ matrix.image }}
+          tags: |
+            type=raw,value=${{ needs.tag.outputs.tag }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    name: Deploy ${{ needs.tag.outputs.tag }} to EKS
+    needs: [tag, push]
+    if: github.event_name != 'workflow_dispatch' || inputs.deploy
+    uses: ./.github/workflows/terraform.yml
+    with:
+      stack: workloads
+      action: apply
+      image_tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit
+    permissions:
+      id-token: write
+      contents: read

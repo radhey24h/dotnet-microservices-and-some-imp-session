@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Session.Idempotency": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5307",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

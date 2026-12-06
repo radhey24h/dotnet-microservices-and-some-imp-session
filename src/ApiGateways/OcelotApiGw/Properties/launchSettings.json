@@ -1,0 +1,15 @@
+{
+    "$schema":  "https://json.schemastore.org/launchsettings.json",
+    "profiles":  {
+                     "OcelotApiGw":  {
+                                         "commandName":  "Project",
+                                         "dotnetRunMessages":  true,
+                                         "environmentVariables":  {
+                                                                      "ASPNETCORE_ENVIRONMENT":  "Development",
+                                                                      "Ocelot__Profile":  "local"
+                                                                  },
+                                         "applicationUrl":  "http://localhost:5010",
+                                         "launchBrowser":  false
+                                     }
+                 }
+}

@@ -1,0 +1,157 @@
+name: terraform
+
+# Runs one Terraform stack against AWS with the OIDC deploy role (no stored AWS keys).
+# - called by cd.yml to roll out new images (stack=workloads, action=apply)
+# - run by hand (Actions -> terraform -> Run workflow) to plan / apply / destroy `eks` or `workloads`
+#
+# `bootstrap` is NOT run from here: it creates this pipeline's own credentials, run it from a workstation once.
+# Every job uses the "production" environment, so the approval rules of that environment apply.
+
+on:
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: Terraform stack
+        type: choice
+        options: [eks, workloads]
+        required: true
+      action:
+        description: What to do
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+      image_tag:
+        description: Image tag for `workloads`
+        type: string
+        default: latest
+  workflow_call:
+    inputs:
+      stack:
+        type: string
+        required: true
+      action:
+        type: string
+        required: true
+      image_tag:
+        type: string
+        default: latest
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: terraform-${{ inputs.stack }}
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: ${{ inputs.stack }} / ${{ inputs.action }}
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: infra/terraform/${{ inputs.stack }}
+    env:
+      STACK: ${{ inputs.stack }}
+      ACTION: ${{ inputs.action }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      # optional repository variables
+      UI_DOMAIN: ${{ vars.UI_DOMAIN }}
+      ACM_CERTIFICATE_ARN: ${{ vars.ACM_CERTIFICATE_ARN }}
+      UI_ALLOWED_CIDRS: ${{ vars.UI_ALLOWED_CIDRS }}
+      EXPOSE_KIBANA: ${{ vars.EXPOSE_KIBANA }}
+      KIBANA_ALLOWED_CIDRS: ${{ vars.KIBANA_ALLOWED_CIDRS }}
+      EKS_ADMIN_ARNS: ${{ vars.EKS_ADMIN_ARNS }}
+      API_ACCESS_CIDRS: ${{ vars.API_ACCESS_CIDRS }}
+      # secrets (picked up by Terraform as variables)
+      TF_VAR_postgres_password: ${{ secrets.POSTGRES_PASSWORD }}
+      TF_VAR_mssql_sa_password: ${{ secrets.MSSQL_SA_PASSWORD }}
+      TF_VAR_rabbitmq_password: ${{ secrets.RABBITMQ_PASSWORD }}
+      TF_VAR_sendgrid_api_key: ${{ secrets.SENDGRID_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+
+      - name: Write variable file
+        env:
+          REGION: ${{ vars.AWS_REGION }}
+          CLUSTER: ${{ vars.EKS_CLUSTER_NAME }}
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          PRIVATE_REGISTRY: ${{ vars.PRIVATE_REGISTRY }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_PULL_TOKEN: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
+        run: |
+          set -euo pipefail
+          csv() { jq -R 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))'; }
+
+          if [ "$STACK" = "eks" ]; then
+            jq -n --arg region "$REGION" --arg cluster "$CLUSTER" \
+                  --argjson admins "$(printf '%s\n' "$EKS_ADMIN_ARNS" | csv)" \
+                  --argjson api "$(printf '%s\n' "$API_ACCESS_CIDRS" | csv)" \
+              '{region: $region, cluster_name: $cluster, admin_principal_arns: $admins}
+               + (if ($api | length) > 0 then {api_access_cidrs: $api} else {} end)' > ci.auto.tfvars.json
+          else
+            jq -n --arg region "$REGION" --arg cluster "$CLUSTER" --arg ns "$DOCKERHUB_NAMESPACE" --arg tag "$IMAGE_TAG" \
+                  --arg ui "$UI_DOMAIN" --arg acm "$ACM_CERTIFICATE_ARN" --arg kibana "$EXPOSE_KIBANA" \
+                  --argjson ui_cidrs "$(printf '%s\n' "$UI_ALLOWED_CIDRS" | csv)" \
+                  --argjson kibana_cidrs "$(printf '%s\n' "$KIBANA_ALLOWED_CIDRS" | csv)" \
+              '{region: $region, cluster_name: $cluster, docker_registry: $ns, image_tag: $tag}
+               + (if $ui != "" then {ui_domain: $ui} else {} end)
+               + (if $acm != "" then {acm_certificate_arn: $acm} else {} end)
+               + (if ($ui_cidrs | length) > 0 then {ui_allowed_cidrs: $ui_cidrs} else {} end)
+               + (if $kibana == "true" then {expose_kibana: true, kibana_allowed_cidrs: $kibana_cidrs} else {} end)' > ci.auto.tfvars.json
+
+            # image pull secret is only needed for private repositories
+            if [ "$PRIVATE_REGISTRY" = "true" ]; then
+              echo "TF_VAR_dockerhub_username=$DOCKERHUB_USERNAME" >> "$GITHUB_ENV"
+              echo "TF_VAR_dockerhub_token=$DOCKERHUB_PULL_TOKEN" >> "$GITHUB_ENV"
+            fi
+          fi
+          cat ci.auto.tfvars.json
+
+      - name: terraform init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: terraform ${{ inputs.action }}
+        run: |
+          case "$ACTION" in
+            plan)    terraform plan -input=false -no-color ;;
+            apply)   terraform apply -input=false -auto-approve -no-color ;;
+            destroy) terraform destroy -input=false -auto-approve -no-color ;;
+            *) echo "unknown action $ACTION"; exit 1 ;;
+          esac
+
+      - name: Wait for the rollout and print the URLs
+        if: inputs.action == 'apply' && inputs.stack == 'workloads'
+        run: |
+          set -euo pipefail
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.EKS_CLUSTER_NAME }}"
+          for d in catalog-api basket-api discount-api discount-grpc ordering-api shopping-aggregator ocelot-gateway web-ui; do
+            kubectl -n shopping rollout status "deployment/$d" --timeout=300s
+          done
+          {
+            echo "### Deployed \`$IMAGE_TAG\`"
+            echo
+            terraform output -no-color | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dump pod state on failure
+        if: failure() && inputs.stack == 'workloads'
+        run: |
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.EKS_CLUSTER_NAME }}" || exit 0
+          kubectl -n shopping get pods -o wide || true
+          kubectl -n shopping get events --sort-by=.lastTimestamp | tail -n 40 || true
