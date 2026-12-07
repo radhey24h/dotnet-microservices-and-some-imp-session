@@ -1,6 +1,6 @@
 @host = http://localhost:5301
 
-### 1. COMMAND - place an order (answers 202 + id; remember the id!)
+### 1. Place order (write) — remember the orderId from the response
 POST {{host}}/orders
 Content-Type: application/json
 
@@ -12,29 +12,23 @@ Content-Type: application/json
   ]
 }
 
-### 2. QUERY immediately - 404 / not there yet (eventual consistency). Replace the id.
+### 2. List/get right away — often 404 (read model not updated yet). Paste the real id.
 GET {{host}}/orders/00000000-0000-0000-0000-000000000000
 
-### 3. The WRITE side already knows the order
+### 3. Write side already has it
 GET {{host}}/debug/write-side/00000000-0000-0000-0000-000000000000
 
-### 4. How far behind is the read model?
-GET {{host}}/debug/projection
+### 4. Wait ~2 seconds, then get again — should be 200
+GET {{host}}/orders/00000000-0000-0000-0000-000000000000
 
-### 5. QUERY again after ~1.5 s - the projection has caught up
-GET {{host}}/orders?customer=asha
-
-### 6. COMMAND - cancel (a business rule: a second cancel is rejected with 400)
+### 5. Cancel (second cancel should fail)
 POST {{host}}/orders/00000000-0000-0000-0000-000000000000/cancel
 Content-Type: application/json
 
 { "reason": "changed my mind" }
 
-### 7. COMMAND that breaks an invariant -> 400 ProblemDetails
+### 6. Invalid order — business rule error
 POST {{host}}/orders
 Content-Type: application/json
 
 { "customer": "", "lines": [] }
-
-### 8. QUERY with a filter
-GET {{host}}/orders?status=Cancelled

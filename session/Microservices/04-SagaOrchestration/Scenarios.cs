@@ -28,7 +28,7 @@ public static class Scenarios
 
         world.PrintInvariants();
         Demo.Info($"  final status: {saga.Status}");
-        Demo.Lesson("Orchestration reads like a script: reserve -> charge -> ship. The flow lives in ONE class, which is easy to read, test and debug.");
+        Demo.Lesson("One class owns the checkout script. Easy to read and debug.");
     }
 
     // =========================================================================================== 2
@@ -39,7 +39,7 @@ public static class Scenarios
 
         world.PrintInvariants();
         Demo.Info($"  final status: {saga.Status}  (reason: {saga.Failure})");
-        Demo.Lesson("There is no distributed transaction to ROLL BACK. Inventory was really reserved; the saga compensates with a new action (release). Compensation is a business-level undo.");
+        Demo.Lesson("Stock was really reserved. We undo it with a new action (release), not a DB rollback across services.");
     }
 
     // =========================================================================================== 3
@@ -50,7 +50,7 @@ public static class Scenarios
 
         world.PrintInvariants();
         Demo.Info($"  final status: {saga.Status}  (reason: {saga.Failure})");
-        Demo.Lesson("Compensations run in REVERSE order: refund first, then release the stock. The later the failure, the more there is to undo.");
+        Demo.Lesson("Undo in reverse: refund first, then release stock.");
     }
 
     // =========================================================================================== 4
@@ -84,7 +84,7 @@ public static class Scenarios
 
         world.PrintInvariants();
         Demo.Info($"  final status: {recovered.Status};  payment service was asked to charge {world.Payment.ChargeCalls} times, money taken {world.Payment.ActiveCharges} time(s)");
-        Demo.Lesson("Persisted saga state gives crash recovery, but it means STEPS CAN RUN TWICE (at-least-once). That is why every participant command must be idempotent (see demo 06 and 07).");
+        Demo.Lesson("After a crash we may run Charge again. Payment must ignore the duplicate (idempotent).");
     }
 
     // =========================================================================================== 5

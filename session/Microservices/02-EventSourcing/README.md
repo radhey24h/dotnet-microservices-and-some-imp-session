@@ -1,75 +1,30 @@
-# 02 - Event Sourcing
+# Event sourcing — keep “what happened”, not only the final balance
 
-> **One sentence:** store *what happened* (immutable events) instead of *what is*; the current state is a replay of the events.
+## Real problem
 
-## The concept
+A wallet (or loyalty points) shows `Balance = 70`. Support asks: *why* 70? With a normal row update you only see the number. You lost “opened, deposited 100, withdrew 30”.
 
-Classic persistence overwrites a row: `Balance = 70`. You lose *why* it is 70. With event sourcing you append
-`AccountOpened`, `MoneyDeposited(100)`, `MoneyWithdrawn(30)` and compute the balance by folding the list.
+Banks, ledgers, and audit-heavy domains store **events** (`MoneyDeposited`, `MoneyWithdrawn`) and rebuild the balance by replaying them.
 
-```mermaid
-flowchart LR
-  CMD[Command: Withdraw 30] --> AGG[Account aggregate<br/>rehydrated from events]
-  AGG -- decides --> EVT[MoneyWithdrawn]
-  EVT -- append, expectedVersion --> ES[(Event store<br/>append-only)]
-  ES -- subscribe / replay --> P1[Projection: balances]
-  ES -- subscribe / replay --> P2[Projection: reports]
-  ES -- load stream --> AGG
+## What this demo shows
+
+| Scenario | Real meaning |
+|---|---|
+| `basics` | Deposit / withdraw; rejected withdraw writes **no** event |
+| `concurrency` | Two tabs withdraw at once — only one wins (version check) |
+| `timetravel` | Rebuild balance as it was after event #2 |
+| `snapshots` | Don’t replay 5000 events every time — keep a checkpoint |
+| `versioning` | Old event shape still loads (upcast) |
+
+## Run
+
+```powershell
+cd Session\Microservices\02-EventSourcing
+dotnet run
+dotnet run -- basics
+dotnet run -- --all
 ```
 
-| Idea | Where in the demo |
-| --- | --- |
-| Events are facts in the past tense, immutable | `Domain.cs` (records) |
-| `Raise` decides, `Apply` only mutates | `Account.Raise` / `Account.Apply` |
-| Rehydration = replay | `Account.Rehydrate` |
-| Optimistic concurrency (`expectedVersion`) | `EventStore.Append`, `ConcurrencyException` |
-| Snapshots are only a cache | `AccountRepository` |
-| Projections can be rebuilt from scratch | scenario 4 |
-| Events must evolve -> upcasters | scenario 5 |
+## Debug
 
-## Run it
-
-```bash
-dotnet run --project Session/Microservices/02-EventSourcing            # interactive menu
-dotnet run --project Session/Microservices/02-EventSourcing -- --all   # everything
-dotnet run --project Session/Microservices/02-EventSourcing -- 2       # one scenario
-```
-
-## What to observe
-
-1. **basics** - the rejected withdrawal writes no event; the state is not stored anywhere.
-2. **concurrency** - Bob's save throws `ConcurrencyException` (expected v2, actual v3). He reloads, and now the *business rule* refuses. No locks were held.
-3. **timetravel** - the balance after every version; a correction is a new event.
-4. **snapshots** - 5250 events replayed vs 250 with a snapshot, and a report that did not exist before is built from history.
-5. **versioning** - old payloads stay as written; an upcaster adapts them on read.
-
-## Debug guide
-
-| File | Breakpoint | Why |
-| --- | --- | --- |
-| `Domain.cs` | `Account.Rehydrate` -> `account.Apply(stored.Data)` | watch the state being rebuilt event by event |
-| `EventStore.cs` | `if (stream.Count != expectedVersion)` | the single line that implements optimistic concurrency |
-| `Scenarios.cs` | `repository.Save(bob)` in scenario 2 | step into the failing append and read the exception |
-
-## Try this
-
-- Add `AccountFrozen` / `AccountUnfrozen` events and make `Withdraw` respect them.
-- Make a second projection that keeps a running balance per account and subscribe it to `EventStore` live instead of replaying.
-- Persist the store as JSON lines in a file and reload it.
-- Add a `TransferMoney` operation across two accounts. What breaks? (One stream = one consistency boundary: you need a saga, see demos 04/05.)
-
-## Trade-offs
-
-**Pros:** audit trail for free, time travel, new read models from old data, natural fit with CQRS/outbox, easy to debug "how did we get here".
-**Cons:** steep learning curve, event schema evolution, eventual consistency of projections, "delete" (GDPR) is hard, queries need projections, not for plain CRUD.
-
-## Interview questions
-
-- Event sourcing vs a plain audit-log table? (An audit log is a *copy*; here the events are the source of truth.)
-- How do you query? (Projections / read models.)
-- How do you fix a wrong event? (Compensating event; upcasting for schema changes - never mutate history.)
-- When do you take snapshots? (When replay cost matters; they are optional and disposable.)
-
-## In the main solution
-
-Not used. The services store current state (MongoDB, Redis, PostgreSQL, SQL Server). Ordering would be a good candidate to try it on.
+Break in `Account.Apply` (each event changes state) and `EventStore.Append` (version conflict = two writers).

@@ -45,7 +45,7 @@ public static class Scenarios
             Environment.SetEnvironmentVariable("DEMO_Payment__Url", null);
         }
 
-        Demo.Lesson("Later providers override earlier ones, key by key. Typical order: appsettings.json < appsettings.{Environment}.json < user-secrets (Development) < environment variables < command line. Never log the debug view in production: it contains secrets.");
+        Demo.Lesson("Later providers win. Typical order: appsettings → env → command line. Do not log secrets.");
         return Task.CompletedTask;
     }
 
@@ -95,7 +95,7 @@ public static class Scenarios
         Demo.Info("  " + longRequestSnapshot.Describe() + "   (its snapshot is frozen for its whole lifetime: consistent within a request)");
 
         Demo.Warn("  note: OnChange fired TWICE (once per key) and the first callback saw a half-updated state (NewCheckout=true, MaxItems=10).");
-        Demo.Lesson("IOptions: fixed at first use. IOptionsSnapshot: refreshed per request, consistent inside one request. IOptionsMonitor: live value + OnChange, the only choice for singletons/BackgroundServices that must react to changes.");
+        Demo.Lesson("IOptions = fixed. Snapshot = per request. Monitor = live (for singletons / background jobs).");
     }
 
     // =========================================================================================== 3
@@ -145,7 +145,7 @@ public static class Scenarios
         var cross = new PaymentOptionsValidator().Validate(null, new PaymentOptions { Url = "http://insecure.example", ApiKey = "secret" });
         Demo.Info($"  {string.Join(" ", cross.Failures ?? [])}");
 
-        Demo.Lesson("Fail fast: validate options with data annotations / IValidateOptions and call ValidateOnStart(). A wrong configuration should stop the deployment (readiness never turns green), not break a request later.");
+        Demo.Lesson("Validate options and call ValidateOnStart so bad config fails the deploy.");
     }
 
     // =========================================================================================== 4
@@ -163,7 +163,7 @@ public static class Scenarios
         Demo.Info($"  Get(\"basket\")  -> '{monitor.Get("basket").BaseUrl}'");
         Demo.Info($"  Get(\"other\")   -> '{monitor.Get("other").BaseUrl}'   (unknown name = defaults)");
 
-        Demo.Lesson("Named options give you several instances of the same options type (one per downstream service). PostConfigure runs after every Configure, perfect for normalisation and defaults that depend on other settings.");
+        Demo.Lesson("Named options = one options type, many named instances (catalog vs basket URLs).");
         return Task.CompletedTask;
     }
 }

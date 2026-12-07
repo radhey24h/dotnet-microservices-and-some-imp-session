@@ -1,9 +1,9 @@
 using Session.BackgroundChannels;
 using Session.Shared;
 
-return await Demo.RunAsync(".NET background work - Channel<T>, BackgroundService, shutdown, timers", args,
-    new Scenario("backpressure", "Channel<T>: unbounded vs bounded (backpressure) vs drop", Scenarios.Backpressure),
-    new Scenario("consumers", "Several consumers on one channel", Scenarios.ParallelConsumers),
-    new Scenario("shutdown", "Graceful shutdown of a BackgroundService", Scenarios.GracefulShutdown),
-    new Scenario("crash", "What happens when ExecuteAsync throws", Scenarios.WorkerCrashes),
-    new Scenario("periodic", "Timer vs PeriodicTimer (overlapping runs)", Scenarios.PeriodicWork));
+return await Demo.RunAsync("Background jobs — email / outbox without blocking checkout", args,
+    new Scenario("backpressure", "Fast producer, slow worker — queue grows or waits", Scenarios.Backpressure),
+    new Scenario("consumers", "More workers = faster for I/O jobs", Scenarios.ParallelConsumers),
+    new Scenario("shutdown", "Deploy kills the pod — finish current job cleanly", Scenarios.GracefulShutdown),
+    new Scenario("crash", "One bad job must not take down the API", Scenarios.WorkerCrashes),
+    new Scenario("periodic", "Timer that overlaps itself vs PeriodicTimer", Scenarios.PeriodicWork));

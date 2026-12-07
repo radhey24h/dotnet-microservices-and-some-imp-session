@@ -44,7 +44,7 @@ public static class Scenarios
         await world.PlaceAndWaitAsync(new OrderEvent("ORD-1", "KB-1", 2, 99.90m));
 
         world.PrintSummary("ORD-1");
-        Demo.Lesson("No orchestrator: Order publishes OrderPlaced, Inventory reacts, Payment reacts to THAT, Shipping reacts to THAT. The flow is the chain of subscriptions.");
+        Demo.Lesson("No boss service. Each service reacts to events. The flow is the chain of subscriptions.");
     }
 
     // =========================================================================================== 2
@@ -54,7 +54,7 @@ public static class Scenarios
         await world.PlaceAndWaitAsync(new OrderEvent("ORD-2", "KB-1", 1, 5_000m));
 
         world.PrintSummary("ORD-2");
-        Demo.Lesson("Failure is just another event (payment.failed). Whoever has something to undo subscribes to it (Inventory releases the stock) and announces the result (inventory.released) for Order.");
+        Demo.Lesson("payment.failed is enough — Inventory listens and releases stock.");
     }
 
     // =========================================================================================== 3
@@ -65,7 +65,7 @@ public static class Scenarios
         await world.PlaceAndWaitAsync(new OrderEvent("ORD-3", "KB-1", 3, 120m));
 
         world.PrintSummary("ORD-3");
-        Demo.Lesson("The compensation WALKS BACK through events: shipment.failed -> payment refunds -> payment.refunded -> inventory releases -> inventory.released -> order cancelled. Nobody coordinated it, and nobody can see it in one place.");
+        Demo.Lesson("Failure events walk backwards: refund, then release. Harder to see than one orchestrator.");
     }
 
     // =========================================================================================== 4
@@ -91,7 +91,7 @@ public static class Scenarios
             Demo.Good($"  charges={safe.Payment.Charges} (expected 1), stock={safe.Inventory.Stock} (expected 9)");
         }
 
-        Demo.Lesson("Message brokers deliver AT LEAST once. In a choreography each duplicate fans out into more duplicates downstream. Every consumer must be idempotent (inbox, demo 06).");
+        Demo.Lesson("Brokers can deliver twice. Without an inbox, one duplicate becomes many charges downstream.");
     }
 
     // =========================================================================================== 5
@@ -103,6 +103,6 @@ public static class Scenarios
 
         world.PrintSummary("ORD-5");
         Demo.Bad($"  dead letters: {world.Broker.DeadLetters.Count}   order status: {world.Orders.StatusOf("ORD-5")}   stock reserved but never released: {10 - world.Inventory.Stock}");
-        Demo.Lesson("When a participant breaks, nobody 'owns' the saga: the order stays PENDING and the stock stays reserved. Choreography needs a watchdog (timeouts), dead-letter monitoring and distributed tracing (demo 08).");
+        Demo.Lesson("Nobody owns the saga — order stays PENDING and stock stays reserved. You need alerts + timeouts.");
     }
 }

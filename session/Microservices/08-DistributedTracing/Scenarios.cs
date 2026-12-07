@@ -12,7 +12,7 @@ public static class Scenarios
         await new CheckoutFlow(new FlowOptions()).CheckoutAsync("swn");
 
         collector.PrintAndClear();
-        Demo.Lesson("Every service logged the SAME trace id and every span points to its parent: the whole request is one tree. The slow product call (KB-2, ~90 ms) is visible at a glance.");
+        Demo.Lesson("Same trace id in every log. Slow Catalog call (KB-2) stands out in the tree.");
     }
 
     // =========================================================================================== 2
@@ -24,7 +24,7 @@ public static class Scenarios
         var traces = collector.TraceCount;
         collector.PrintAndClear();
         Demo.Bad($"  {traces} unrelated traces for ONE user request. Look at the log lines above: every service printed a different trace id.");
-        Demo.Lesson("If ONE hop forgets to forward 'traceparent' (a custom HttpClient without the handler, a queue, a thread hand-off) the trace breaks into unrelated pieces. That is the #1 tracing bug.");
+        Demo.Lesson("If one hop forgets the trace header, logs no longer connect. Most common tracing bug.");
     }
 
     // =========================================================================================== 3
@@ -35,7 +35,7 @@ public static class Scenarios
 
         Demo.Warn($"  the client received HTTP {status}. All it knows is 'something failed'.");
         collector.PrintAndClear();
-        Demo.Lesson("The log line 'checkout FAILED' gives you a trace id; the tree shows the error bubbling up from the innermost span (INSERT orders -> POST /orders -> HTTP -> POST /checkout). Root cause found in seconds, not by grepping five services.");
+        Demo.Lesson("From the gateway error log, follow the trace — ERR starts at INSERT orders.");
     }
 
     // =========================================================================================== 4
@@ -55,7 +55,7 @@ public static class Scenarios
             collector.PrintAndClear();
         }
 
-        Demo.Lesson("Baggage carries business context (tenant, user id, feature flag) through every hop without changing method signatures. It is copied onto EVERY outgoing call: keep it tiny and never put secrets/PII in it.");
+        Demo.Lesson("Baggage carries small context (tenant) to every hop. Keep it tiny; no secrets.");
     }
 
     // =========================================================================================== 5
@@ -98,6 +98,6 @@ public static class Scenarios
 
         await broker.DrainAsync();
         collector.PrintAndClear();
-        Demo.Lesson("Messages are not HTTP: you must put traceparent into the message headers yourself (MassTransit/NServiceBus/OpenTelemetry instrumentation do). Parent-child shows one long trace; a LINK is better when processing is delayed or fans out.");
+        Demo.Lesson("Put the trace id on the message. Child span or link — both connect producer and consumer.");
     }
 }

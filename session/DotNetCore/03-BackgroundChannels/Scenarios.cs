@@ -44,7 +44,7 @@ public static class Scenarios
         await Run("BOUNDED(2), FullMode.DropOldest: the producer never waits, stale items are discarded (fine for 'latest value' data)",
             Channel.CreateBounded<int>(new BoundedChannelOptions(2) { FullMode = BoundedChannelFullMode.DropOldest }));
 
-        Demo.Lesson("An unbounded queue between a fast producer and a slow consumer is a memory leak with a delay. Bound it and choose: wait (backpressure), drop, or fail (TryWrite/503). Channel<T> is the in-process queue of choice.");
+        Demo.Lesson("Bound the queue. Wait (backpressure), drop, or reject — unbounded is a delayed memory leak.");
     }
 
     // =========================================================================================== 2
@@ -74,7 +74,7 @@ public static class Scenarios
             Demo.Info($"  {consumers} consumer(s): 12 jobs x 100 ms took {await Run(consumers)} ms");
         }
 
-        Demo.Lesson("Several readers of ONE channel share the work (each item goes to exactly one reader). Ordering across readers is lost; if per-key order matters use one channel per partition key.");
+        Demo.Lesson("Several readers share the work. Order across readers is not guaranteed.");
     }
 
     // =========================================================================================== 3
@@ -101,7 +101,7 @@ public static class Scenarios
             Demo.Info($"  completed: [{string.Join(", ", journal.Completed)}]  aborted: [{string.Join(", ", journal.Aborted)}]  still queued: {queue.Reader.Count}");
         }
 
-        Demo.Lesson("On shutdown the stopping token fires and you get ShutdownTimeout (default 30 s) to finish. Stop reading new work, let the in-flight item complete, and make sure unfinished items survive (a durable queue, or an outbox) - an in-memory Channel is lost when the process exits.");
+        Demo.Lesson("On deploy: stop taking new jobs, finish the current one. In-memory queues are lost when the process exits.");
     }
 
     // =========================================================================================== 4
@@ -133,7 +133,7 @@ public static class Scenarios
         await resilient.ExecuteTask!;
         Demo.Info($"  completed: [{string.Join(", ", journal.Completed)}]  (poisoned items did not kill the loop)");
 
-        Demo.Lesson("Since .NET 6 an unhandled exception in ExecuteAsync STOPS THE WHOLE HOST (BackgroundServiceExceptionBehavior.StopHost). That is a good default for fail-fast + orchestrator restart, but a single bad message must not be able to do it: catch per item.");
+        Demo.Lesson("Catch per job. One poison message must not stop the whole host.");
     }
 
     // =========================================================================================== 5
@@ -174,7 +174,7 @@ public static class Scenarios
 
         Demo.Good($"  executions in 1 s: {ticks}, max concurrent: 1");
 
-        Demo.Lesson("Prefer PeriodicTimer in a BackgroundService loop: async, cancellable, never overlaps. Note that it measures from tick to tick, so a long run delays nothing but also does not 'catch up'. For real schedules (cron, multi-instance) use Quartz/Hangfire or a distributed lock.");
+        Demo.Lesson("Prefer PeriodicTimer so ticks do not overlap. For multi-instance schedules use a real scheduler or a lock.");
     }
 
     private static void InterlockedMax(ref int target, int value)

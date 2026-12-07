@@ -1,28 +1,28 @@
 @host = http://localhost:5402
 
-### 1. Pipeline order: see "pipeline" in the body, and the console log for the way back out
+### 1. See middleware order (also watch the console)
 GET {{host}}/trace
 
-### 2. Short circuit: Gatekeeper answers, the endpoint and the inline middleware never run
+### 2. Blocked by middleware — endpoint never runs
 GET {{host}}/trace
 X-Block: 1
 
-### 3. Unexpected exception -> clean 500 ProblemDetails (no secret in the response; read the console log!)
+### 3. Unexpected crash — clean 500 (secret only in server log)
 GET {{host}}/boom
 
-### 4. Expected business exception -> 400 ProblemDetails
+### 4. Business rule error — 400
 GET {{host}}/boom/domain
 
-### 5. Rate limit: send this 4 times quickly. The 4th returns 429 + Retry-After
+### 5. Rate limit — send 4 times quickly; 4th is 429
 GET {{host}}/limited
 
-### 6. Request timeout (1 s policy): returns 504
+### 6. Too slow — timeout 504
 GET {{host}}/slow?ms=3000
 
-### 7. ...but a fast call is fine
+### 7. Fast enough — 200
 GET {{host}}/slow?ms=100
 
-### 8. Endpoint filter validation -> 400 with field errors
+### 8. Invalid order body
 POST {{host}}/orders
 Content-Type: application/json
 
@@ -34,14 +34,14 @@ Content-Type: application/json
 
 { "customer": "swn", "quantity": 2 }
 
-### 10. Health: live is always 200 while the process runs
+### 10. Liveness (process up)
 GET {{host}}/health/live
 
-### 11. Health: ready depends on the database check
+### 11. Readiness (DB up)
 GET {{host}}/health/ready
 
-### 12. Take the "database" down, then call ready again -> 503
+### 12. Take DB down → ready becomes 503; live stays 200
 POST {{host}}/debug/db/down
 
-### 13. Bring it back
+### 13. Bring DB back
 POST {{host}}/debug/db/up

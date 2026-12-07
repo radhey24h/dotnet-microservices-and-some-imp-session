@@ -28,14 +28,14 @@ public static class Scenarios
             }
         }
 
-        Demo.Lesson("Transient: new every time. Scoped: one per scope (= per HTTP request), shared inside it. Singleton: one for the whole app. Rule: a service may only depend on services with the SAME or LONGER lifetime.");
+        Demo.Lesson("Pick the lifetime that matches how long the data should live. Never let a singleton hold a scoped DbContext.");
         return Task.CompletedTask;
     }
 
     // =========================================================================================== 2
     public static Task CaptiveDependency()
     {
-        Demo.Step("A) validation OFF: the bug is silent");
+        Demo.Step("A) Cache (singleton) keeps a DbContext — validation OFF: bug is silent");
         var lax = new ServiceCollection();
         lax.AddScoped<FakeDbContext>();
         lax.AddSingleton<CaptiveCache>();
@@ -50,7 +50,7 @@ public static class Scenarios
             }
         }
 
-        Demo.Step("B) validation ON (default in Development): fails fast at resolve time");
+        Demo.Step("B) Same bug with validation ON (Development default) — fails immediately");
         var strict = new ServiceCollection();
         strict.AddScoped<FakeDbContext>();
         strict.AddSingleton<CaptiveCache>();
@@ -67,7 +67,7 @@ public static class Scenarios
             }
         }
 
-        Demo.Step("C) the fix: the singleton opens its own short-lived scope");
+        Demo.Step("C) Fix: open a short scope each time you need the DbContext");
         var fixedServices = new ServiceCollection();
         fixedServices.AddScoped<FakeDbContext>();
         fixedServices.AddSingleton<CorrectCache>();
@@ -78,7 +78,7 @@ public static class Scenarios
             Demo.Good($"  lookup 2 used {cache.Lookup()}   (a new context each time, disposed at the end of the using)");
         }
 
-        Demo.Lesson("A captive dependency keeps a per-request object (DbContext!) alive forever: stale data, not thread-safe, memory leak. Keep ValidateScopes/ValidateOnBuild on in Development and use IServiceScopeFactory in singletons and BackgroundServices.");
+        Demo.Lesson("Singleton + scoped DbContext = stale/disposed context. Use IServiceScopeFactory, keep ValidateScopes on in Dev.");
         return Task.CompletedTask;
     }
 
@@ -108,7 +108,7 @@ public static class Scenarios
         provider.Dispose();
         Demo.Info($"  the instance we registered ourselves: Disposed = {own.Disposed}  (we own it)");
 
-        Demo.Lesson("Dispose rules: the container disposes only instances it created. Resolve transients/scoped inside a scope, never from the root provider in a loop (each call is retained until shutdown). Never dispose things you got from DI yourself.");
+        Demo.Lesson("The container disposes what it created. Resolve scoped/transient inside a scope, not from the root in a loop.");
         return Task.CompletedTask;
     }
 
@@ -134,7 +134,7 @@ public static class Scenarios
         Demo.Info($"  GetRequiredService<IPaymentGateway>()       -> {provider.GetRequiredService<IPaymentGateway>().Name}   (LAST registration wins)");
         Demo.Info($"  GetServices<IPaymentGateway>()              -> {string.Join(", ", provider.GetServices<IPaymentGateway>().Select(g => g.Name))}   (all, in registration order)");
 
-        Demo.Lesson("Last registration wins for a single resolve; inject IEnumerable<T> to get all (strategy/plugin pattern). Use keyed services instead of 'factory + switch' for named implementations.");
+        Demo.Lesson("Last registration wins for GetService. Use IEnumerable or keyed services for multiple implementations.");
         return Task.CompletedTask;
     }
 
@@ -156,7 +156,7 @@ public static class Scenarios
         Demo.Info($"  {scope.ServiceProvider.GetRequiredService<IRepository<string>>().Describe()}");
         Demo.Info($"  {scope.ServiceProvider.GetRequiredService<IRepository<OrderService>>().Describe()}");
 
-        Demo.Lesson("The built-in container is deliberately small: factory lambdas give you decorators and conditional wiring; Scrutor adds assembly scanning and AddDecorator if you want less boilerplate.");
+        Demo.Lesson("Decorators and open generics are normal DI patterns — wrap behaviour without changing callers.");
         return Task.CompletedTask;
     }
 }

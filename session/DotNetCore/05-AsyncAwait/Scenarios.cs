@@ -45,7 +45,7 @@ public static class Scenarios
         await Try("C) async all the way: await instead of .Result",
             context => context.RunAsync(async () => await LoadAsync()));
 
-        Demo.Lesson("Never block on async code (.Result, .Wait(), .GetAwaiter().GetResult()). With a SynchronizationContext it deadlocks; without one it still burns a thread and invites starvation. Go async all the way up to the entry point.");
+        Demo.Lesson("Never use .Result / .Wait on async code in request paths. Await all the way.");
     }
 
     // =========================================================================================== 2
@@ -82,7 +82,7 @@ public static class Scenarios
             Demo.Warn($"  but the Task holds {all.Exception!.InnerExceptions.Count}: {string.Join("; ", all.Exception.InnerExceptions.Select(e => e.Message))}");
         }
 
-        Demo.Lesson("Start independent I/O first, then await together. 'await' unwraps only the FIRST exception; inspect task.Exception.InnerExceptions (or await each task) when you must not lose the others.");
+        Demo.Lesson("Start independent calls, then Task.WhenAll. Check task.Exception for all failures, not only the first.");
     }
 
     // =========================================================================================== 3
@@ -125,7 +125,7 @@ public static class Scenarios
             TaskScheduler.UnobservedTaskException -= handler;
         }
 
-        Demo.Lesson("Fire-and-forget loses errors, is cut off on shutdown, and (as 'async void') can crash the process. For background work enqueue it to a Channel + BackgroundService (DotNet demo 03) or an outbox (Microservices demo 06).");
+        Demo.Lesson("Do not fire-and-forget. Enqueue background work so failures are logged and retried.");
     }
 
     // =========================================================================================== 4
@@ -171,7 +171,7 @@ public static class Scenarios
         try { await WorkAsync(linked.Token); }
         catch (OperationCanceledException) { Demo.Good($"  stopped after {stepsRun} steps; timeout fired: {timeout.IsCancellationRequested}, client aborted: {requestAborted.IsCancellationRequested}"); }
 
-        Demo.Lesson("Accept a CancellationToken in every async method that does I/O and pass it on (ASP.NET Core gives you HttpContext.RequestAborted for free via a parameter). Cancellation is cooperative: if you don't pass the token, nothing stops the work.");
+        Demo.Lesson("Pass CancellationToken through every I/O call. Cancellation only works if you pass it.");
     }
 
     // =========================================================================================== 5
@@ -199,6 +199,6 @@ public static class Scenarios
         var asynchronous = await MeasureProbe(async _ => await Task.Delay(1500), "ASYNC    (await Task.Delay)             ");
 
         Demo.Bad($"  blocking starved the pool: bystander delayed {blocked} ms vs {asynchronous} ms with async");
-        Demo.Lesson("Blocking calls hold a pool thread while doing nothing. The pool adds threads slowly (~1 per 500 ms once past the minimum), so a burst of blocked requests makes the WHOLE service unresponsive, health checks included. Await I/O instead.");
+        Demo.Lesson("Blocking holds pool threads. Under load the whole API lags — including health checks. Await I/O instead.");
     }
 }

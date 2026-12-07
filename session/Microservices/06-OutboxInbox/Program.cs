@@ -1,9 +1,9 @@
 using Session.OutboxInbox;
 using Session.Shared;
 
-return await Demo.RunAsync("Transactional Outbox + Inbox (reliable messaging)", args,
-    new Scenario("dual-write", "The dual-write problem (lost event / ghost event)", Scenarios.DualWriteProblem),
-    new Scenario("outbox", "Outbox: one transaction for state + message", Scenarios.OutboxFixesIt),
-    new Scenario("duplicates", "Relay crash => duplicates (with and without inbox)", Scenarios.RelayDuplicates),
-    new Scenario("inbox", "Inbox: idempotent consumer, rollback + retry", Scenarios.InboxIdempotency),
-    new Scenario("end-to-end", "Everything together under duplicates and crashes", Scenarios.EndToEnd));
+return await Demo.RunAsync("Checkout event must not be lost or invented", args,
+    new Scenario("dual-write", "Save then crash / publish then fail — both break checkout", Scenarios.DualWriteProblem),
+    new Scenario("outbox", "Save order + 'message to send' in one DB commit", Scenarios.OutboxFixesIt),
+    new Scenario("duplicates", "Relay crashes after publish — inbox stops double ship", Scenarios.RelayDuplicates),
+    new Scenario("inbox", "Consumer fails mid-way — retry still one shipment", Scenarios.InboxIdempotency),
+    new Scenario("end-to-end", "10 checkouts + duplicates + crash — still 10 shipments", Scenarios.EndToEnd));

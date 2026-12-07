@@ -1,8 +1,8 @@
 using Session.OptionsConfiguration;
 using Session.Shared;
 
-return await Demo.RunAsync(".NET configuration and the Options pattern", args,
-    new Scenario("layering", "Configuration providers: who wins?", Scenarios.Layering),
-    new Scenario("reload", "IOptions vs IOptionsSnapshot vs IOptionsMonitor", Scenarios.ReloadAndLifetimes),
-    new Scenario("validation", "Validate options and fail fast at startup", Scenarios.ValidationAtStartup),
-    new Scenario("named", "Named options and PostConfigure", Scenarios.NamedAndPostConfigure));
+return await Demo.RunAsync("Config — Payment settings per environment", args,
+    new Scenario("layering", "Who wins: json vs env vs command line?", Scenarios.Layering),
+    new Scenario("reload", "Config file changed while app runs", Scenarios.ReloadAndLifetimes),
+    new Scenario("validation", "Bad Payment URL — fail at startup", Scenarios.ValidationAtStartup),
+    new Scenario("named", "Different URLs for Catalog and Basket", Scenarios.NamedAndPostConfigure));

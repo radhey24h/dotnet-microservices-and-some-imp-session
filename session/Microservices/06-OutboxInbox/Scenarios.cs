@@ -66,7 +66,7 @@ public static class Scenarios
             Demo.Bad("  A shipment exists for an order that was never saved. A 'ghost event'.");
         }
 
-        Demo.Lesson("You cannot make a DB commit and a broker publish atomic (two systems, no shared transaction). Swapping the order of the two writes only changes the failure mode.");
+        Demo.Lesson("DB + message broker cannot share one transaction. Order of the two writes only changes the failure mode.");
     }
 
     // =========================================================================================== 2
@@ -96,7 +96,7 @@ public static class Scenarios
         await world.Broker.DrainAsync();
         world.Print("after relay");
 
-        Demo.Lesson("The outbox turns the dual write into ONE local transaction + a retryable publish. State change and 'intent to publish' now succeed or fail together. The event can be late, never lost.");
+        Demo.Lesson("Save the order and the outbox row together. Publish later. Event can be late, never lost.");
     }
 
     // =========================================================================================== 3
@@ -134,7 +134,7 @@ public static class Scenarios
             }
         }
 
-        Demo.Lesson("Outbox gives AT-LEAST-ONCE delivery, never exactly-once. The relay uses the SAME MessageId on every attempt so the consumer can recognise a repeat.");
+        Demo.Lesson("Relay may publish twice. Same MessageId + inbox on the consumer = one shipment.");
     }
 
     // =========================================================================================== 4
@@ -158,7 +158,7 @@ public static class Scenarios
         world.Print();
         Demo.Good("  ORD-2 was delivered twice but shipped once: 2 shipments in total (ORD-1, ORD-2), not 3");
 
-        Demo.Lesson("INBOX = 'INSERT MessageId' in the same transaction as the business effect. The primary key makes the check race-free, the shared transaction makes it crash-safe. Never check-then-act in two steps.");
+        Demo.Lesson("Insert MessageId in the same DB transaction as the shipment. Duplicate key = already done.");
     }
 
     // =========================================================================================== 5
@@ -209,6 +209,6 @@ public static class Scenarios
             Demo.Bad("  mismatch!");
         }
 
-        Demo.Lesson("'Exactly-once processing' = at-least-once delivery (outbox + retries) + idempotent consumer (inbox). That combination, not a magic broker setting, is what real systems use.");
+        Demo.Lesson("Outbox (at least once) + inbox (idempotent) = one business effect, even with crashes.");
     }
 }

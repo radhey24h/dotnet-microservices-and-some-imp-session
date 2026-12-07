@@ -34,7 +34,7 @@ public static class Scenarios
         }
 
         Demo.Info($"Events still in the stream: {store.Load("ACC-1").Count}");
-        Demo.Lesson("Commands decide and raise events. Only events change state - and only events are stored.");
+        Demo.Lesson("Only accepted actions become events. Rejected withdraw leaves no trace — balance stays correct.");
         return Task.CompletedTask;
     }
 
@@ -78,7 +78,7 @@ public static class Scenarios
         }
 
         PrintStream(store, "ACC-2");
-        Demo.Lesson("Optimistic concurrency = 'append only if the stream is still at the version I read'. No locks, no lost updates.");
+        Demo.Lesson("Two tabs withdraw at once: only the first append wins. The second must reload and try again.");
         return Task.CompletedTask;
     }
 
@@ -108,7 +108,7 @@ public static class Scenarios
         repository.Save(current);
         PrintStream(store, "ACC-3");
 
-        Demo.Lesson("You get a free, complete audit log and can answer 'what did we know at 10:42?'. The price: history is forever (plan for GDPR: crypto-shredding).");
+        Demo.Lesson("Replay events to see the balance at any point in time — useful for support and audits.");
         return Task.CompletedTask;
     }
 
@@ -158,7 +158,7 @@ public static class Scenarios
             Demo.Info($"  {owner,-6} deposited {line.Deposited,6}  withdrawn {line.Withdrawn,4}  ({line.Events} events)");
         }
 
-        Demo.Lesson("A brand-new report (this one did not exist when the events were written) is built by replaying history. Snapshots only speed up loading a single aggregate.");
+        Demo.Lesson("Snapshots speed up loading. New reports can still be built by replaying old events.");
         return Task.CompletedTask;
     }
 
@@ -183,7 +183,7 @@ public static class Scenarios
             Demo.Info($"  read  : {current.ToJsonString(new JsonSerializerOptions())}");
         }
 
-        Demo.Lesson("Prefer additive changes + upcasters over rewriting history. Never change the meaning of an existing event type; introduce MoneyDepositedV3 instead.");
+        Demo.Lesson("When event shape changes, convert old events on read (upcast). Do not rewrite history.");
         return Task.CompletedTask;
     }
 

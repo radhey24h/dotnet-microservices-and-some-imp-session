@@ -13,14 +13,14 @@ public static class Scenarios
     // =========================================================================================== 1
     public static async Task RetryWithBackoff()
     {
-        Demo.Step("WITHOUT resilience: the dependency has a 2-call hiccup (503, 503, then healthy)");
+        Demo.Step("Checkout without retry: Inventory returns 503 twice then OK — first call fails");
         var downstream = new FakeDownstream
         {
             Behavior = (n, _) => Task.FromResult(n <= 2 ? FakeDownstream.Unavailable() : FakeDownstream.Ok()),
         };
         await Clients.CallAsync(Clients.Create(downstream), "plain client");
 
-        Demo.Step("WITH retry (3 retries, exponential backoff 200ms, 400ms.. + jitter)");
+        Demo.Step("Same situation WITH retry — checkout still succeeds");
         downstream = new FakeDownstream
         {
             Behavior = (n, _) => Task.FromResult(n <= 2 ? FakeDownstream.Unavailable() : FakeDownstream.Ok()),
@@ -41,7 +41,7 @@ public static class Scenarios
         await Clients.CallAsync(client, "retrying client");
         Demo.Info($"  the downstream saw {downstream.Calls} attempts for ONE business call");
 
-        Demo.Lesson("Retry fixes transient faults (blips, deploys, throttling). Only retry idempotent calls, always cap attempts, use backoff + jitter. Alone it can make an outage worse -> add a circuit breaker.");
+        Demo.Lesson("Use retry for short blips only. Cap attempts. Add a circuit breaker so a long outage does not hammer Inventory.");
     }
 
     // =========================================================================================== 2
@@ -60,7 +60,7 @@ public static class Scenarios
             OnClosed = _ => { Demo.Good("  >>> circuit CLOSED again"); return default; },
         }));
 
-        Demo.Step("The dependency is DOWN. Eight calls in a row:");
+        Demo.Step("Inventory is completely down. Eight checkouts try to call it:");
         for (var i = 1; i <= 8; i++)
         {
             await Clients.CallAsync(client, $"call {i}");
@@ -68,15 +68,15 @@ public static class Scenarios
 
         Demo.Info($"  calls that actually reached the service: {downstream.Calls} of 8  (the rest failed fast without touching the network)");
 
-        Demo.Step("Waiting for the break duration (3s) while the dependency recovers ...");
+        Demo.Step("Wait 3s (breaker open). Inventory comes back online...");
         downstream.Behavior = (_, _) => Task.FromResult(FakeDownstream.Ok());
         await Task.Delay(TimeSpan.FromSeconds(3.2));
 
-        Demo.Step("Next call is the probe; success closes the circuit");
+        Demo.Step("Next checkout is a probe; success closes the circuit");
         await Clients.CallAsync(client, "probe");
         await Clients.CallAsync(client, "normal call");
 
-        Demo.Lesson("The breaker protects the CALLER (no threads piling up on timeouts) and gives the CALLEE time to recover. 'BrokenCircuitException' is an answer in microseconds, not after a 30s timeout.");
+        Demo.Lesson("After enough failures, stop calling Inventory for a few seconds so Basket stays responsive and Inventory can recover.");
     }
 
     // =========================================================================================== 3
@@ -91,7 +91,7 @@ public static class Scenarios
             },
         };
 
-        Demo.Step("Pipeline (outer -> inner): Fallback > Retry(1) > Timeout(500 ms per attempt)");
+        Demo.Step("Inventory hangs: timeout 500ms, one retry, then show last known stock");
         var client = Clients.Create(downstream, pipeline => pipeline
             .AddFallback(new FallbackStrategyOptions<HttpResponseMessage>
             {
@@ -114,7 +114,7 @@ public static class Scenarios
 
         await Clients.CallAsync(client, "call with hanging dependency");
 
-        Demo.Lesson("Always set a timeout (the default HttpClient timeout is 100 s!). A fallback turns 'error' into 'degraded but working' - choose it consciously: stale prices may be fine, a stale balance is not.");
+        Demo.Lesson("Always set a timeout. Fallback = show last known stock so the page still works (choose carefully what is safe to cache).");
     }
 
     // =========================================================================================== 4
@@ -129,7 +129,7 @@ public static class Scenarios
             },
         };
 
-        Demo.Step("Concurrency limiter: max 3 calls in flight + 2 waiting; everything else is rejected immediately");
+        Demo.Step("Only 3 Inventory calls at a time (plus 2 waiting). Extra checkouts fail fast");
         var client = Clients.Create(downstream, pipeline => pipeline.AddConcurrencyLimiter(permitLimit: 3, queueLimit: 2));
 
         var results = await Task.WhenAll(Enumerable.Range(1, 12).Select(i => Clients.CallAsync(client, $"request {i,2}")));
@@ -137,52 +137,6 @@ public static class Scenarios
         Demo.Info($"  succeeded: {results.Count(r => r == "ok")}   rejected: {results.Count(r => r != "ok")}   " +
                   $"(reached the service: {downstream.Calls})");
 
-        Demo.Lesson("A bulkhead (named after ship compartments) keeps one slow dependency from eating all your threads / connections, so the rest of the service stays healthy. Rejecting fast is a feature.");
-    }
-
-    // =========================================================================================== 5
-    public static async Task HandWrittenCircuitBreaker()
-    {
-        var clock = new ManualClock();
-        var healthy = false;
-        var breaker = new CircuitBreaker(failureThreshold: 3, breakDuration: TimeSpan.FromSeconds(30), clock,
-            (from, to) => Demo.Bad($"  state: {from} -> {to}"));
-
-        async Task Try(string label)
-        {
-            try
-            {
-                await breaker.ExecuteAsync(() => healthy
-                    ? Task.FromResult("pong")
-                    : throw new InvalidOperationException("dependency error"));
-                Demo.Good($"  {label}: success   (state {breaker.State})");
-            }
-            catch (CircuitOpenException ex)
-            {
-                Demo.Warn($"  {label}: rejected without calling -> {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                Demo.Warn($"  {label}: dependency failed -> {ex.Message}   (state {breaker.State})");
-            }
-        }
-
-        Demo.Step("Three consecutive failures open the circuit (threshold = 3)");
-        for (var i = 1; i <= 3; i++) await Try($"call {i}");
-
-        Demo.Step("Open: calls are rejected at once");
-        await Try("call 4");
-
-        Demo.Step("30 seconds later (we move a fake clock) the next call is a probe, but the dependency is still broken");
-        clock.Advance(TimeSpan.FromSeconds(31));
-        await Try("probe 1");
-
-        Demo.Step("Another 30 seconds, the dependency has recovered: the probe succeeds and the circuit closes");
-        clock.Advance(TimeSpan.FromSeconds(31));
-        healthy = true;
-        await Try("probe 2");
-        await Try("call 5");
-
-        Demo.Lesson("Set a breakpoint in CircuitBreaker.ExecuteAsync and walk the three states. Polly adds sliding windows, failure ratios, jitter and metrics, but the state machine is exactly this.");
+        Demo.Lesson("Limit how many checkout threads can wait on Inventory. Reject the rest fast so the rest of Basket still works.");
     }
 }

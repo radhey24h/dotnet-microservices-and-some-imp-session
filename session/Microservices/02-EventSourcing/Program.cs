@@ -1,9 +1,9 @@
 using Session.EventSourcing;
 using Session.Shared;
 
-return await Demo.RunAsync("Event Sourcing - state as a sequence of facts", args,
-    new Scenario("basics", "Events are the data; state is a replay", Scenarios.Basics),
-    new Scenario("concurrency", "Optimistic concurrency on a stream", Scenarios.OptimisticConcurrency),
-    new Scenario("timetravel", "Time travel, audit and corrections", Scenarios.TimeTravelAndAudit),
-    new Scenario("snapshots", "Snapshots and rebuilding projections", Scenarios.SnapshotsAndProjections),
-    new Scenario("versioning", "Event versioning with upcasters", Scenarios.EventVersioning));
+return await Demo.RunAsync("Wallet / ledger: store what happened, rebuild the balance", args,
+    new Scenario("basics", "Deposit and withdraw — rejected withdraw writes nothing", Scenarios.Basics),
+    new Scenario("concurrency", "Two withdrawals at once — only one should win", Scenarios.OptimisticConcurrency),
+    new Scenario("timetravel", "Replay history — balance as of event #2", Scenarios.TimeTravelAndAudit),
+    new Scenario("snapshots", "Don't replay 5000 events every login", Scenarios.SnapshotsAndProjections),
+    new Scenario("versioning", "Old events still load after we change the shape", Scenarios.EventVersioning));

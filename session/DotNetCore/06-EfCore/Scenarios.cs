@@ -57,7 +57,7 @@ public static class Scenarios
             }
         }
 
-        Demo.Lesson("N+1 = 1 query for the list + 1 per row for related data; invisible with 10 rows, a disaster with 10,000 (and each query is a network round trip). Count queries in tests, prefer Include/split query for entities and projections for read screens (CQRS read side, demo 01).");
+        Demo.Lesson("N+1: one query for the list + one per row. Use Include or project to a DTO. Count SQL in tests.");
     }
 
     // =========================================================================================== 2
@@ -88,7 +88,7 @@ public static class Scenarios
             Demo.Warn($"  SaveChanges wrote {await context.SaveChangesAsync()} row(s): the modification was silently ignored");
         }
 
-        Demo.Lesson("Use tracking for load-modify-save; use AsNoTracking (or projections) for reads. Tracking costs memory and CPU proportional to the entities loaded, and a long-lived DbContext keeps growing: one DbContext per unit of work (scoped).");
+        Demo.Lesson("Track for load-modify-save. AsNoTracking (or projections) for reads. One short-lived DbContext per unit of work.");
     }
 
     // =========================================================================================== 3
@@ -150,7 +150,7 @@ public static class Scenarios
             Demo.Good($"  rows affected: {rows}  (0 would mean 'not enough stock'), and no lost update is possible");
         }
 
-        Demo.Lesson("Read-modify-write is a race. Pick one: optimistic concurrency (token + retry), an atomic SQL update (ExecuteUpdate / 'Stock = Stock - @n WHERE Stock >= @n'), or pessimistic locks (rarely worth it). In microservices, add an idempotency key for retries (demo 07).");
+        Demo.Lesson("Concurrent stock updates need a concurrency token or an atomic SQL update.");
     }
 
     // =========================================================================================== 4
@@ -184,7 +184,7 @@ public static class Scenarios
             Demo.Good($"  ExecuteDeleteAsync                : {db.Log.Count} SQL command, {deleted} rows deleted without loading them");
         }
 
-        Demo.Lesson("For set-based changes use ExecuteUpdate/ExecuteDelete (EF 7+). They bypass the change tracker, so tracked entities in the same context are NOT refreshed, and no SaveChanges interceptors/auditing run.");
+        Demo.Lesson("For bulk updates use ExecuteUpdate/ExecuteDelete instead of loading every row.");
     }
 
     // =========================================================================================== 5
@@ -234,6 +234,6 @@ public static class Scenarios
             }
         }
 
-        Demo.Lesson("One SaveChanges is atomic; several are not. Wrap multi-step changes of ONE database in a transaction. Across services there is no such thing: that is what sagas and the outbox are for (Microservices demos 04-06).");
+        Demo.Lesson("One SaveChanges is atomic. Several need an explicit transaction. Across services use a saga/outbox.");
     }
 }
